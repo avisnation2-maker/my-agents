@@ -1,6 +1,6 @@
 import json, sys, math
 import numpy as np
-from PIL import Image, ImageDraw, ImageFilter, ImageFont, ImageChops
+from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
 FPS = 60
 S = 1080
@@ -11,13 +11,17 @@ STARTS = TL["starts"]
 ENDS = TL["ends"]
 GAP = 0.15
 
-GRADS = {
-    "hero": [(240, 171, 252), (129, 140, 248)],
-    "cyan": [(125, 249, 255), (167, 139, 250)],
-    "lime": [(212, 255, 94), (94, 234, 212)],
-    "fire": [(255, 209, 102), (255, 87, 120)],
-}
-ACCENT = (125, 249, 255)
+INK = (10, 10, 12)
+WHITE = (255, 255, 255)
+GRAY_BG = (243, 243, 245)
+GRAY_CARD = (228, 228, 232)
+DARK_CARD = (28, 28, 32)
+ORANGE = (255, 90, 31)
+BLUE = (45, 127, 249)
+GREEN = (34, 197, 94)
+CYAN = (6, 182, 212)
+PURPLE = (139, 92, 246)
+RED = (235, 61, 72)
 
 def clamp(v, a, b): return max(a, min(b, v))
 
@@ -30,81 +34,67 @@ def ease_back(p):
     c = 2.2
     return 1 + (c + 1) * (p - 1) ** 3 + c * (p - 1) ** 2
 
-# ---------------- background ----------------
-BG_RES = 256
-def bg_frame(t):
-    x = np.linspace(0, 1, BG_RES)
-    xx, yy = np.meshgrid(x, x)
-    base_top = np.array([13, 6, 42]); base_bot = np.array([30, 12, 68])
-    img = base_top[None, None, :] * (1 - yy[..., None]) + base_bot[None, None, :] * yy[..., None]
-    blobs = [
-        ((0.25 + 0.20 * math.sin(t * 0.75 + 1.0), 0.30 + 0.18 * math.cos(t * 0.58)), (124, 58, 237), 0.46),
-        ((0.78 + 0.17 * math.sin(t * 0.52 + 3.0), 0.24 + 0.22 * math.cos(t * 0.68 + 1.5)), (236, 72, 153), 0.40),
-        ((0.72 + 0.22 * math.cos(t * 0.63 + 2.0), 0.78 + 0.17 * math.sin(t * 0.60 + 4.0)), (34, 211, 238), 0.42),
-        ((0.22 + 0.18 * math.cos(t * 0.50 + 5.0), 0.80 + 0.16 * math.sin(t * 0.66 + 0.4)), (251, 146, 60), 0.30),
-    ]
-    for (cx, cy), col, rad in blobs:
-        d2 = (xx - cx) ** 2 + (yy - cy) ** 2
-        img += np.array(col, dtype=float)[None, None, :] * np.exp(-d2 / (rad * rad * 0.5))[..., None]
-    img = np.clip(img, 0, 255).astype(np.uint8)
-    return Image.fromarray(img).resize((S, S), Image.BICUBIC).filter(ImageFilter.GaussianBlur(2))
+# ---------------- flat background ----------------
+def flat_bg(color, t, decor=()):
+    cv = Image.new("RGB", (S, S), color)
+    if decor:
+        d = ImageDraw.Draw(cv)
+        for i, (cx, cy, r, col, amp) in enumerate(decor):
+            ox = amp * math.sin(t * 0.5 + i * 2.1)
+            oy = amp * math.cos(t * 0.42 + i * 1.3)
+            d.ellipse([cx - r + ox, cy - r + oy, cx + r + ox, cy + r + oy], fill=col)
+    return cv
 
-VIG = None
-def vignette():
-    global VIG
-    if VIG is None:
-        y, x = np.mgrid[0:S, 0:S]
-        d = np.sqrt((x - S / 2) ** 2 + (y - S / 2) ** 2) / (S * 0.72)
-        a = np.clip((d - 0.52) / 0.6, 0, 1) ** 1.5 * 170
-        v = np.zeros((S, S, 4), np.uint8)
-        v[..., 3] = a.astype(np.uint8)
-        VIG = Image.fromarray(v)
-    return VIG
+def deco_light(t):
+    return [(S - 120, 80, 300, (255, 205, 180), 26),
+            (60, S - 60, 260, (187, 214, 255), 22)]
 
-# ---------------- glass ----------------
-def glass(cv, rect, radius=42, frost=0.05, tint=None, shine=None, border=125):
+def deco_dark(t):
+    return [(S - 100, 60, 280, (36, 34, 44), 24),
+            (50, S - 50, 250, (32, 40, 58), 20)]
+
+# ---------------- flat components ----------------
+def flat_card(cv, rect, radius=36, fill=GRAY_CARD, shadow=True, shadow_col=(0, 0, 0, 45)):
     x0, y0, x1, y1 = [int(v) for v in rect]
-    sh = Image.new("RGBA", cv.size, (0, 0, 0, 0))
-    ImageDraw.Draw(sh).rounded_rectangle([x0 + 4, y0 + 16, x1 + 4, y1 + 16], radius, fill=(0, 0, 0, 115))
-    sh = sh.filter(ImageFilter.GaussianBlur(16))
-    cv.paste(sh, (0, 0), sh)
-    reg = cv.crop(rect).filter(ImageFilter.GaussianBlur(15))
-    reg = ImageEnhance_Brightness(reg, 1.14)
-    if tint:
-        reg = Image.blend(reg, Image.new("RGB", reg.size, tint), 0.10)
-    reg = Image.blend(reg, Image.new("RGB", reg.size, (255, 255, 255)), frost)
-    mask = Image.new("L", reg.size, 0)
-    ImageDraw.Draw(mask).rounded_rectangle([0, 0, x1 - x0 - 1, y1 - y0 - 1], radius, fill=255)
-    cv.paste(reg, (x0, y0), mask)
-    bd = Image.new("RGBA", cv.size, (0, 0, 0, 0))
-    d = ImageDraw.Draw(bd)
-    d.rounded_rectangle(rect, radius, outline=(255, 255, 255, border), width=2)
-    d.line([x0 + radius, y0 + 2, x1 - radius, y0 + 2], fill=(255, 255, 255, 170), width=2)
-    d.line([x0 + radius, y1 - 3, x1 - radius, y1 - 3], fill=(255, 255, 255, 55), width=2)
-    cv.paste(bd, (0, 0), bd)
-    if shine is not None:
-        w, h = x1 - x0, y1 - y0
-        bw = max(60, int(w * 0.34))
-        prof = np.exp(-((np.linspace(-1, 1, bw)) ** 2) / 0.16) * 105
-        band = np.zeros((h, bw, 4), np.uint8)
-        band[..., :3] = 255
-        band[..., 3] = np.tile(prof.astype(np.uint8), (h, 1))
-        band = Image.fromarray(band).rotate(18, expand=True)
-        bw2, bh2 = band.size
-        px = int(x0 - bw2 + shine * (w + 2 * bw2))
-        if -bw2 < px < x1:
-            tmp = Image.new("RGBA", cv.size, (0, 0, 0, 0))
-            tmp.paste(band, (px, y0 - (bh2 - h) // 2))
-            cmf = Image.new("L", cv.size, 0)
-            cmf.paste(mask, (x0, y0))
-            combined = ImageChops.multiply(tmp.split()[3], cmf)
-            wht = Image.new("RGBA", cv.size, (255, 255, 255, 0))
-            wht.putalpha(combined)
-            cv.paste(wht, (0, 0), wht)
+    if shadow:
+        sh = Image.new("RGBA", cv.size, (0, 0, 0, 0))
+        ImageDraw.Draw(sh).rounded_rectangle([x0 + 4, y0 + 10, x1 + 4, y1 + 10], radius, fill=shadow_col)
+        sh = sh.filter(ImageFilter.GaussianBlur(8))
+        cv.paste(sh, (0, 0), sh)
+    d = ImageDraw.Draw(cv)
+    d.rounded_rectangle(rect, radius, fill=fill)
 
-def ImageEnhance_Brightness(img, f):
-    from PIL import ImageEnhance
-    return ImageEnhance.Brightness(img).enhance(f)
+def pill(cv, txt, center, size=44, tl=0.0, delay=0.0, pad=40, fill=WHITE, fg=INK,
+         bg_for_shadow=INK, slide=0.0):
+    if tl < delay: return
+    p = ease_back((tl - delay) / 0.3)
+    a = int(255 * ease_expo((tl - delay) / 0.2))
+    ti = text_img(txt, size, color=fg, ls=0.10)
+    w, h = ti.size
+    rect = (center[0] - w / 2 - pad, center[1] - h / 2 - pad * 0.5,
+            center[0] + w / 2 + pad, center[1] + h / 2 + pad * 0.5)
+    stage = Image.new("RGBA", cv.size, (0, 0, 0, 0))
+    sd = ImageDraw.Draw(stage)
+    off = slide * (1 - ease_expo((tl - delay) / 0.3))
+    r = [v + (off if i % 2 == 0 else 0) for i, v in enumerate(rect)]
+    r = (rect[0] + off, rect[1], rect[2] + off, rect[3])
+    rad = (r[3] - r[1]) / 2
+    sd.rounded_rectangle(r, rad, fill=fill + (a,))
+    st = stage.crop([int(v) for v in r])
+    full = Image.new("RGBA", (int(r[2] - r[0]), int(r[3] - r[1])), (0, 0, 0, 0))
+    full.paste(st, (0, 0))
+    full.alpha_composite(ti, (int(w / 2 - ti.width / 2), int(h / 2 - ti.height / 2)))
+    pop(cv, full, (r[0] + (r[2] - r[0]) / 2, center[1]), scale=0.6 + 0.4 * p, alpha=a)
+
+def num_chip(cv, center, num, size=64, fill=ORANGE, fg=WHITE, tl=0.0, delay=0.0):
+    if tl < delay: return
+    p = ease_back((tl - delay) / 0.32)
+    box = int(size * 1.3)
+    im = Image.new("RGBA", (box, box), (0, 0, 0, 0))
+    ImageDraw.Draw(im).rounded_rectangle([0, 0, box - 1, box - 1], box * 0.32, fill=fill + (255,))
+    ti = text_img(num, size, color=fg, ls=0.0, shadow=False)
+    im.alpha_composite(ti, (int(box / 2 - ti.width / 2), int(box / 2 - ti.height / 2)))
+    pop(cv, im, center, scale=0.5 + 0.5 * p)
 
 # ---------------- text ----------------
 _fcache = {}
@@ -113,16 +103,9 @@ def font(sz):
         _fcache[sz] = ImageFont.truetype(FB, sz)
     return _fcache[sz]
 
-def gradient(w, h, key):
-    c0, c1 = GRADS[key]
-    g = np.zeros((h, w, 3), np.uint8)
-    for i in range(3):
-        g[..., i] = np.linspace(c0[i], c1[i], h)[:, None].astype(np.uint8)
-    return Image.fromarray(g)
-
 _tcache = {}
-def text_img(txt, size, grad_key=None, ls=0.06, color=(255, 255, 255), shadow=True, glow=False):
-    key = (txt, size, grad_key, ls, color, glow)
+def text_img(txt, size, color=(255, 255, 255), ls=0.04, shadow=False):
+    key = (txt, size, color, ls, shadow)
     if key in _tcache:
         return _tcache[key]
     f = font(size)
@@ -139,30 +122,17 @@ def text_img(txt, size, grad_key=None, ls=0.06, color=(255, 255, 255), shadow=Tr
         x += wd + sp
     bb = mask.getbbox()
     if bb:
-        pad = 14
+        pad = 12
         bb = (max(0, bb[0] - pad), max(0, bb[1] - pad), min(W, bb[2] + pad), min(H, bb[3] + pad))
         mask = mask.crop(bb)
     W, H = mask.size
-    if grad_key:
-        im = gradient(W, H, grad_key)
-    else:
-        im = Image.new("RGB", (W, H), color)
+    im = Image.new("RGBA", (W, H), color + (255,))
     im.putalpha(mask)
-    extra = 0
-    if glow and grad_key:
-        gcol = GRADS[grad_key][0]
-        gl = Image.new("RGBA", (W, H), (0, 0, 0, 0))
-        gl.paste(Image.new("RGBA", (W, H), gcol + (200,)), (0, 0), mask)
-        gl = gl.filter(ImageFilter.GaussianBlur(16))
-        base = Image.new("RGBA", (W, H), (0, 0, 0, 0))
-        base.alpha_composite(gl)
-        base.alpha_composite(im)
-        im = base
     if shadow:
         sh = Image.new("RGBA", (W, H), (0, 0, 0, 0))
-        sh.paste(Image.new("RGBA", (W, H), (0, 0, 0, 150)), (0, 8), im.split()[3])
-        sh = sh.filter(ImageFilter.GaussianBlur(10))
-        base = Image.new("RGBA", (W, H + 12), (0, 0, 0, 0))
+        sh.paste(Image.new("RGBA", (W, H), (0, 0, 0, 60)), (0, 10), mask)
+        sh = sh.filter(ImageFilter.GaussianBlur(9))
+        base = Image.new("RGBA", (W, H + 14), (0, 0, 0, 0))
         base.paste(sh, (0, 0), sh)
         base.alpha_composite(im, (0, 0))
         im = base
@@ -182,19 +152,21 @@ def icon(name, sz, color=(255, 255, 255)):
     im = Image.new("RGBA", (sz * 2, sz * 2), (0, 0, 0, 0))
     d = ImageDraw.Draw(im)
     s = sz * 2
-    w = max(6, s // 10)
+    w = max(7, s // 9)
     if name == "person":
         d.ellipse([s * 0.32, s * 0.10, s * 0.68, s * 0.46], fill=color)
         d.rounded_rectangle([s * 0.20, s * 0.52, s * 0.80, s * 1.0], s * 0.28, fill=color)
     elif name == "card":
         d.rounded_rectangle([s * 0.08, s * 0.22, s * 0.92, s * 0.80], s * 0.10, outline=color, width=w)
         d.rectangle([s * 0.08, s * 0.36, s * 0.92, s * 0.48], fill=color)
-        d.rounded_rectangle([s * 0.18, s * 0.58, s * 0.36, s * 0.70], 4, outline=color, width=max(3, w // 2))
     elif name == "box":
         d.rounded_rectangle([s * 0.14, s * 0.28, s * 0.86, s * 0.94], s * 0.06, outline=color, width=w)
         d.rectangle([s * 0.46, s * 0.28, s * 0.54, s * 0.94], fill=color)
         d.line([s * 0.10, s * 0.28, s * 0.50, s * 0.08], fill=color, width=w)
         d.line([s * 0.90, s * 0.28, s * 0.50, s * 0.08], fill=color, width=w)
+    elif name == "bag":
+        d.rounded_rectangle([s * 0.16, s * 0.32, s * 0.84, s * 0.92], s * 0.10, outline=color, width=w)
+        d.arc([s * 0.30, s * 0.06, s * 0.70, s * 0.52], 180, 360, fill=color, width=w)
     elif name == "plus":
         d.line([s * 0.5, s * 0.18, s * 0.5, s * 0.82], fill=color, width=w)
         d.line([s * 0.18, s * 0.5, s * 0.82, s * 0.5], fill=color, width=w)
@@ -202,232 +174,203 @@ def icon(name, sz, color=(255, 255, 255)):
         d.line([s * 0.15, s * 0.5, s * 0.80, s * 0.5], fill=color, width=w)
         d.line([s * 0.58, s * 0.28, s * 0.80, s * 0.5], fill=color, width=w)
         d.line([s * 0.58, s * 0.72, s * 0.80, s * 0.5], fill=color, width=w)
+    elif name == "check":
+        d.line([s * 0.20, s * 0.52, s * 0.44, s * 0.76], fill=color, width=w)
+        d.line([s * 0.44, s * 0.76, s * 0.82, s * 0.26], fill=color, width=w)
     return im.resize((sz, sz), Image.LANCZOS)
 
 # ---------------- fx ----------------
-def ring(cv, center, p, color=ACCENT, max_r=560, width0=16):
+def ring(cv, center, p, color=ORANGE, max_r=560, width0=18):
     if p <= 0 or p >= 1: return
     e = ease_expo(p)
     r = 90 + e * (max_r - 90)
-    a = int(200 * (1 - p) ** 1.4)
+    a = int(220 * (1 - p) ** 1.4)
     w = max(2, int(width0 * (1 - p)))
     lay = Image.new("RGBA", cv.size, (0, 0, 0, 0))
     ImageDraw.Draw(lay).ellipse([center[0] - r, center[1] - r, center[0] + r, center[1] + r],
                                 outline=color + (a,), width=w)
     cv.paste(lay, (0, 0), lay)
 
-def speed_lines(cv, p):
+def speed_lines(cv, p, color=(120, 120, 130)):
     if p <= 0 or p >= 1: return
     lay = Image.new("RGBA", cv.size, (0, 0, 0, 0))
     d = ImageDraw.Draw(lay)
-    a = int(130 * (1 - p))
+    a = int(150 * (1 - p))
     for k in range(18):
         ang = k * math.pi / 9 + 0.13
         r0 = 300 + 340 * p
         r1 = 520 + 380 * p
         x0, y0 = S / 2 + r0 * math.cos(ang), S / 2 + r0 * math.sin(ang)
         x1, y1 = S / 2 + r1 * math.cos(ang), S / 2 + r1 * math.sin(ang)
-        d.line([x0, y0, x1, y1], fill=(255, 255, 255, a), width=4)
-    cv.paste(lay, (0, 0), lay)
-
-def particles(cv, t, seed, n=26):
-    rng = np.random.default_rng(seed)
-    lay = Image.new("RGBA", cv.size, (0, 0, 0, 0))
-    d = ImageDraw.Draw(lay)
-    for i in range(n):
-        x0 = rng.uniform(0, S)
-        y0 = rng.uniform(0, S)
-        r = rng.uniform(3, 13)
-        vy = rng.uniform(40, 110)
-        vx = rng.uniform(-24, 24)
-        a = int(rng.uniform(40, 95))
-        col = (255, 255, 255) if i % 3 else ACCENT
-        yy = (y0 - t * vy) % (S + 60) - 30
-        xx = (x0 + t * vx) % S
-        d.ellipse([xx - r, yy - r, xx + r, yy + r], fill=col + (a,))
-    lay = lay.filter(ImageFilter.GaussianBlur(2))
+        d.line([x0, y0, x1, y1], fill=color + (a,), width=4)
     cv.paste(lay, (0, 0), lay)
 
 def confetti(cv, t0, t, center):
     dt = t - t0
-    if dt < 0 or dt > 1.4: return
+    if dt < 0 or dt > 1.5: return
     rng = np.random.default_rng(99)
     lay = Image.new("RGBA", cv.size, (0, 0, 0, 0))
     d = ImageDraw.Draw(lay)
-    cols = [(240, 171, 252), (125, 249, 255), (212, 255, 94), (255, 209, 102)]
-    for i in range(46):
+    cols = [ORANGE, BLUE, GREEN, CYAN, PURPLE, WHITE]
+    for i in range(60):
         ang = rng.uniform(0, 2 * math.pi)
-        sp = rng.uniform(260, 720)
+        sp = rng.uniform(280, 760)
         dec = rng.uniform(2.2, 3.4)
         dist = sp * (1 - math.exp(-dec * dt)) / dec
         x = center[0] + dist * math.cos(ang)
-        y = center[1] + dist * math.sin(ang) - 60 * dt * dt
-        r = rng.uniform(4, 9)
-        a = int(230 * clamp(1 - dt / 1.4, 0, 1))
-        c = cols[i % 4]
-        d.ellipse([x - r, y - r, x + r, y + r], fill=c + (a,))
-    lay = lay.filter(ImageFilter.GaussianBlur(1))
+        y = center[1] + dist * math.sin(ang) - 70 * dt * dt
+        rw, rh = rng.uniform(4, 8), rng.uniform(10, 18)
+        a = int(235 * clamp(1 - dt / 1.5, 0, 1))
+        c = cols[i % 6]
+        d.rectangle([x - rw, y - rh, x + rw, y + rh], fill=c + (a,))
     cv.paste(lay, (0, 0), lay)
 
 # ---------------- scenes ----------------
-def chip(cv, txt, center, size=44, tl=0.0, delay=0.0, pad=36, grad_key=None):
-    if tl < delay: return
-    p = ease_back((tl - delay) / 0.3)
-    a = int(255 * ease_expo((tl - delay) / 0.2))
-    ti = text_img(txt, size, grad_key=grad_key, ls=0.10)
-    w, h = ti.size
-    rect = (center[0] - w / 2 - pad, center[1] - h / 2 - pad * 0.55,
-            center[0] + w / 2 + pad, center[1] + h / 2 + pad * 0.55)
-    stage = Image.new("RGB", cv.size, (0, 0, 0))
-    glass(stage, rect, radius=int((rect[3] - rect[1]) / 2), frost=0.07)
-    st = stage.crop([int(v) for v in rect])
-    full = Image.new("RGBA", (int(rect[2] - rect[0]), int(rect[3] - rect[1])), (0, 0, 0, 0))
-    full.paste(st, (0, 0))
-    full.alpha_composite(ti, (int(w / 2 - ti.width / 2), int(h / 2 - ti.height / 2)))
-    pop(cv, full, center, scale=0.5 + 0.5 * p, alpha=a)
+def logo_block(cv, tl, cy, word_color=WHITE, chip_col=ORANGE, scale_delay=0.05):
+    p = ease_back((tl - scale_delay) / 0.36)
+    cp = ease_back((tl - scale_delay - 0.12) / 0.34) if tl > scale_delay + 0.12 else 0.0
+    if cp > 0:
+        pop(cv, icon("bag", 120, color=WHITE), (S / 2, cy - 235), scale=0.4 + 0.6 * cp)
+    word = text_img("VALORA", 165, color=word_color, ls=0.06)
+    pop(cv, word, (S / 2, cy), scale=0.4 + 0.6 * p)
 
 def scene1(cv, tl):
-    cx = S / 2
-    slab_done = tl > 0.1
-    if slab_done:
-        gl = Image.new("RGB", cv.size, (0, 0, 0))
-        shine = (tl - 0.1) / 0.9 if tl < 1.0 else None
-        glass(gl, (130, 320, 950, 620), radius=64, frost=0.05, shine=shine)
-        gm = Image.new("L", cv.size, 0)
-        ImageDraw.Draw(gm).rounded_rectangle([130, 320, 950, 620], 64, fill=255)
-        cv.paste(gl, (0, 0), gm)
-    for i, ch in enumerate("VALORA"):
-        d = 0.05 + i * 0.045
-        if tl < d: continue
-        p = ease_back((tl - d) / 0.32)
-        li = text_img(ch, 195, grad_key="hero", ls=0.0, glow=True)
-        pop(cv, li, (cx - 505 + i * 180 + 90, 470), scale=0.35 + 0.65 * p)
-    chip(cv, "SHOP  •  SAVE  •  REPEAT", (cx, 770), 42, tl, 0.65)
-    if tl > 0.12 and tl < 0.5:
-        ring(cv, (cx, 470), (tl - 0.12) / 0.45, max_r=640)
+    logo_block(cv, tl, 520)
+    if tl > 0.12 and tl < 0.55:
+        ring(cv, (S / 2, 520), (tl - 0.12) / 0.45, max_r=650)
+    chip_visible = tl > 0.7
+    if chip_visible:
+        sub = text_img("SHOP  •  SAVE  •  REPEAT", 42, color=WHITE, ls=0.14)
+        a = int(255 * ease_expo((tl - 0.7) / 0.25))
+        pop(cv, sub, (S / 2, 760), alpha=a)
 
 def scene2(cv, tl):
-    h = text_img("CRAZY-CHEAP.", 115, grad_key="lime", ls=0.02, glow=True)
-    pop(cv, h, (S / 2, 225), scale=0.4 + 0.6 * ease_back(tl / 0.35))
-    gl = Image.new("RGB", cv.size, (0, 0, 0))
-    glass(gl, (170, 360, 910, 790), radius=56, frost=0.05)
-    gm = Image.new("L", cv.size, 0)
-    ImageDraw.Draw(gm).rounded_rectangle([170, 360, 910, 790], 56, fill=110)
-    cv.paste(gl, (0, 0), gm)
+    h = text_img("CRAZY-CHEAP.", 108, color=INK, ls=0.02, shadow=True)
+    pop(cv, h, (S / 2, 210), scale=0.4 + 0.6 * ease_back(tl / 0.35))
+    flat_card(cv, (150, 340, 930, 800), radius=48, fill=GRAY_CARD)
+    d = ImageDraw.Draw(cv)
     if tl > 0.3:
-        old = text_img("WAS  ₦12,000", 64)
-        pop(cv, old, (S / 2, 470), alpha=int(230 * ease_expo((tl - 0.3) / 0.25)))
+        old = text_img("WAS  ₦12,000", 62, color=(120, 120, 128), ls=0.04)
+        pop(cv, old, (S / 2, 465), alpha=int(255 * ease_expo((tl - 0.3) / 0.25)))
         if tl > 0.5:
-            d = ImageDraw.Draw(cv)
             aa = int(255 * ease_expo((tl - 0.5) / 0.2))
-            xw = 360 * ease_expo((tl - 0.5) / 0.25)
-            d.line([S / 2 - xw / 2, 470, S / 2 + xw / 2, 470], fill=(255, 70, 90, aa), width=9)
+            xw = 350 * ease_expo((tl - 0.5) / 0.25)
+            d.line([S / 2 - xw / 2, 465, S / 2 + xw / 2, 465], fill=RED + (aa,), width=10)
     if tl > 0.75:
         p = ease_back((tl - 0.75) / 0.38)
         ce = ease_expo((tl - 0.75) / 0.45)
         val = int(3600 * (round(ce * 18) / 18))
-        now = text_img(f"NOW  ₦{val:,}", 132, grad_key="cyan", ls=0.02, glow=True)
-        pop(cv, now, (S / 2, 650), scale=0.45 + 0.55 * p)
+        now = text_img(f"NOW  ₦{val:,}", 128, color=INK, ls=0.02)
+        pop(cv, now, (S / 2, 640), scale=0.45 + 0.55 * p)
+        tag = text_img("CHEAPEST ONLINE", 34, color=WHITE, ls=0.10)
+        tagp = ease_back((tl - 1.05) / 0.3) if tl > 1.05 else 0
+        if tagp > 0:
+            tw, th = tag.size
+            tx0, ty0 = S / 2 - tw / 2 - 26, 725 - th / 2 - 16
+            d.rounded_rectangle([tx0, ty0, S / 2 + tw / 2 + 26, 725 + th / 2 + 16], 26, fill=ORANGE)
+            pop(cv, tag, (S / 2, 725), scale=0.5 + 0.5 * tagp)
         if 0.75 <= tl < 1.35:
-            ring(cv, (S / 2, 650), (tl - 0.75) / 0.5, max_r=520)
-    chip(cv, "SAME PRODUCTS.  TINY PRICES.", (S / 2, 935), 40, tl, 1.6)
+            ring(cv, (S / 2, 640), (tl - 0.75) / 0.5, max_r=520)
+    btn = text_img("ADD TO CART", 46, color=WHITE, ls=0.08)
+    bp = ease_back((tl - 1.5) / 0.3) if tl > 1.5 else 0
+    if bp > 0:
+        bw, bh = btn.size
+        bx0, by0 = S / 2 - bw / 2 - 44, 920 - bh / 2 - 26
+        popb = 0.6 + 0.4 * bp
+        ar = icon("arrow", 44, color=WHITE)
+        bim = Image.new("RGBA", (int(bw + 88 + 70), int(bh + 52)), (0, 0, 0, 0))
+        ImageDraw.Draw(bim).rounded_rectangle([0, 0, bim.width - 1, bim.height - 1], 40, fill=BLUE + (255,))
+        bim.alpha_composite(btn, (44, int(bh / 2 - btn.height / 2) + 0))
+        bim.alpha_composite(ar, (44 + bw + 14, int(bh / 2 - 22)))
+        pop(cv, bim, (S / 2, 920), scale=popb)
 
 def scene3(cv, tl):
-    chip(cv, "INVITE  FRIENDS", (S / 2, 160), 46, tl, 0.02, grad_key="cyan")
+    pill(cv, "INVITE  FRIENDS", (S / 2, 150), 46, tl, 0.02, fill=BLUE, fg=WHITE)
     p = ease_back(tl / 0.36)
-    big = text_img("70% OFF", 215, grad_key="hero", ls=0.0, glow=True)
-    pop(cv, big, (S / 2, 425), scale=0.4 + 0.6 * p)
+    big1 = text_img("70%", 230, color=WHITE, ls=0.0)
+    pop(cv, big1, (S / 2 - 210, 430), scale=0.4 + 0.6 * p)
+    if tl > 0.35:
+        off = text_img("OFF", 150, color=ORANGE, ls=0.0)
+        po = ease_back((tl - 0.35) / 0.34)
+        pop(cv, off, (S / 2 + 230, 425), scale=0.4 + 0.6 * po)
     if tl < 0.6:
-        ring(cv, (S / 2, 425), tl / 0.6, max_r=700)
-    if tl > 0.7:
-        gl = Image.new("RGB", cv.size, (0, 0, 0))
-        glass(gl, (250, 575, 830, 730), radius=48, frost=0.06)
-        gm = Image.new("L", cv.size, 0)
-        ImageDraw.Draw(gm).rounded_rectangle([250, 575, 830, 730], 48, fill=110)
-        cv.paste(gl, (0, 0), gm)
-        sub = text_img("WITH  ₦1,000  ONLY", 74, grad_key="lime", ls=0.04)
-        pop(cv, sub, (S / 2, 652), scale=0.5 + 0.5 * ease_back((tl - 0.7) / 0.35))
-    d1, d2 = 1.6, 1.95
+        ring(cv, (S / 2, 430), tl / 0.6, max_r=700)
+    if tl > 0.8:
+        flat_card(cv, (250, 590, 830, 740), radius=44, fill=WHITE)
+        sub = text_img("WITH  ₦1,000  ONLY", 70, color=INK, ls=0.04)
+        pop(cv, sub, (S / 2, 665), scale=0.5 + 0.5 * ease_back((tl - 0.8) / 0.35))
+    d1, d2 = 1.7, 2.05
     if tl > d1:
-        pop(cv, icon("person", 115), (S / 2 - 190, 900), scale=0.5 + 0.5 * ease_back((tl - d1) / 0.35))
+        pop(cv, icon("person", 115, color=WHITE), (S / 2 - 190, 900), scale=0.5 + 0.5 * ease_back((tl - d1) / 0.35))
     if tl > d1 + 0.15:
-        pop(cv, icon("plus", 92, color=ACCENT), (S / 2 - 60, 900), scale=0.5 + 0.5 * ease_back((tl - d1 - 0.15) / 0.35))
+        pop(cv, icon("plus", 90, color=ORANGE), (S / 2 - 60, 900), scale=0.5 + 0.5 * ease_back((tl - d1 - 0.15) / 0.35))
     if tl > d2:
-        pop(cv, icon("person", 115), (S / 2 + 90, 900), scale=0.5 + 0.5 * ease_back((tl - d2) / 0.35))
+        pop(cv, icon("person", 115, color=WHITE), (S / 2 + 90, 900), scale=0.5 + 0.5 * ease_back((tl - d2) / 0.35))
     if tl > d2 + 0.15:
-        pop(cv, icon("arrow", 92, color=ACCENT), (S / 2 + 235, 900), scale=0.5 + 0.5 * ease_back((tl - d2 - 0.15) / 0.35))
+        pop(cv, icon("arrow", 90, color=ORANGE), (S / 2 + 235, 900), scale=0.5 + 0.5 * ease_back((tl - d2 - 0.15) / 0.35))
 
 def scene4(cv, tl):
-    h = text_img("THE MOVE", 105, grad_key="cyan", ls=0.04, glow=True)
+    h = text_img("THE MOVE", 105, color=INK, ls=0.04, shadow=True)
     pop(cv, h, (S / 2, 180), scale=0.4 + 0.6 * ease_back(tl / 0.35))
-    rows = [("01", "REGISTER", None, 1.15),
-            ("02", "FUND YOUR CARD", "card", 2.35),
-            ("03", "PLACE YOUR ORDER", "box", 3.45)]
+    rows = [("01", "REGISTER", None, ORANGE, 1.15),
+            ("02", "FUND YOUR CARD", "card", BLUE, 2.35),
+            ("03", "PLACE YOUR ORDER", "box", PURPLE, 3.45)]
     y = 340
-    for num, label, ic, dl in rows:
+    for num, label, ic, col, dl in rows:
         if tl < dl:
             y += 195; continue
         p = ease_expo((tl - dl) / 0.28)
         pb = ease_back((tl - dl) / 0.34)
         off = int((1 - p) * 620)
-        gl = Image.new("RGB", cv.size, (0, 0, 0))
-        rect = (150, y, 930, y + 158)
-        glass(gl, (rect[0] + off, rect[1], rect[2] + off, rect[3]), radius=44, frost=0.05)
-        gm = Image.new("L", cv.size, 0)
-        ImageDraw.Draw(gm).rounded_rectangle([rect[0] + off, rect[1], rect[2] + off, rect[3]], 44, fill=110)
-        cv.paste(gl, (0, 0), gm)
-        pop(cv, text_img(num, 66, grad_key="lime", ls=0.0), (rect[0] + 85 + off, y + 79), scale=0.55 + 0.45 * pb)
-        pop(cv, text_img(label, 62, ls=0.05), (rect[0] + 470 + off, y + 79), scale=0.55 + 0.45 * pb)
+        rect = (150 + off, y, 930 + off, y + 158)
+        flat_card(cv, rect, radius=44, fill=GRAY_CARD, shadow=False)
+        num_chip(cv, (rect[0] + 95, y + 79), num, size=60, fill=col, delay=dl + 0.05, tl=tl)
+        pop(cv, text_img(label, 60, color=INK, ls=0.05), (rect[0] + 480, y + 79), scale=0.55 + 0.45 * pb)
         if ic:
-            pop(cv, icon(ic, 84, color=ACCENT), (rect[2] - 90 + off, y + 79), scale=0.55 + 0.45 * pb)
+            pop(cv, icon(ic, 84, color=col), (rect[2] - 95, y + 79), scale=0.55 + 0.45 * pb)
+        else:
+            pop(cv, icon("check", 84, color=GREEN), (rect[2] - 95, y + 79), scale=0.55 + 0.45 * pb)
         y += 195
 
 def scene5(cv, tl):
-    h = text_img("THEN RELAX.", 105, grad_key="cyan", ls=0.03, glow=True)
-    pop(cv, h, (S / 2, 200), scale=0.4 + 0.6 * ease_back(tl / 0.35))
-    gl = Image.new("RGB", cv.size, (0, 0, 0))
-    glass(gl, (180, 335, 900, 815), radius=56, frost=0.05)
-    gm = Image.new("L", cv.size, 0)
-    ImageDraw.Draw(gm).rounded_rectangle([180, 335, 900, 815], 56, fill=110)
-    cv.paste(gl, (0, 0), gm)
+    h = text_img("THEN RELAX.", 105, color=WHITE, ls=0.03)
+    pop(cv, h, (S / 2, 195), scale=0.4 + 0.6 * ease_back(tl / 0.35))
+    flat_card(cv, (180, 330, 900, 820), radius=52, fill=DARK_CARD, shadow=False)
     if tl > 0.3:
-        pop(cv, icon("box", 135), (S / 2, 475), scale=0.55 + 0.45 * ease_back((tl - 0.3) / 0.34))
+        pop(cv, icon("box", 130, color=WHITE), (S / 2, 470), scale=0.55 + 0.45 * ease_back((tl - 0.3) / 0.34))
     prog = ease_expo((tl - 0.5) / 1.3)
     d = ImageDraw.Draw(cv)
-    d.rounded_rectangle([255, 598, 825, 642], 22, fill=(255, 255, 255, 40))
+    d.rounded_rectangle([255, 600, 825, 644], 22, fill=(52, 52, 60))
     if prog > 0.01:
-        d.rounded_rectangle([255, 598, 255 + int(570 * prog), 642], 22, fill=(125, 249, 255, 255))
+        d.rounded_rectangle([255, 600, 255 + int(570 * prog), 644], 22, fill=GREEN)
         gx = 255 + int(570 * prog)
-        d.ellipse([gx - 26, 620 - 26, gx + 26, 620 + 26], fill=(125, 249, 255, 90))
-    at = text_img("AT YOUR DOOR IN", 56, ls=0.08)
-    pop(cv, at, (S / 2, 712))
+        d.ellipse([gx - 24, 622 - 24, gx + 24, 622 + 24], fill=(34, 197, 94, 90))
+    at = text_img("AT YOUR DOOR IN", 56, color=(200, 200, 208), ls=0.08)
+    pop(cv, at, (S / 2, 715))
     if tl > 2.5:
         p = ease_back((tl - 2.5) / 0.38)
-        big = text_img("30 DAYS", 125, grad_key="lime", ls=0.02, glow=True)
-        pop(cv, big, (S / 2, 845 - 155), scale=0.45 + 0.55 * p)
+        big = text_img("30 DAYS", 122, color=WHITE, ls=0.02)
+        pop(cv, big, (S / 2, 860 - 155), scale=0.45 + 0.55 * p)
         if tl < 3.0:
-            ring(cv, (S / 2, 690), (tl - 2.5) / 0.5, max_r=520, color=(212, 255, 94))
+            ring(cv, (S / 2, 705), (tl - 2.5) / 0.5, max_r=520, color=GREEN)
 
 def scene6(cv, tl):
-    pop(cv, text_img("VALORA", 175, grad_key="hero", ls=0.05, glow=True), (S / 2, 395),
-        scale=0.4 + 0.6 * ease_back(tl / 0.4))
+    logo_block(cv, tl, 400, scale_delay=0.05)
     if tl < 0.55:
-        ring(cv, (S / 2, 395), tl / 0.55, max_r=680)
-    chip(cv, "SHOP SMART.  LIVE LOUD.", (S / 2, 615), 46, tl, 0.5)
+        ring(cv, (S / 2, 400), tl / 0.55, max_r=680)
+    pill(cv, "SHOP SMART.  LIVE LOUD.", (S / 2, 620), 46, tl, 0.5, fill=GRAY_CARD, fg=INK, bg_for_shadow=INK)
     if tl > 0.95:
-        btn_w, btn_h = 500, 145
-        pulse = 1 + 0.025 * math.sin(tl * 8)
-        gl = Image.new("RGB", (S, S), (0, 0, 0))
-        rect = (S / 2 - btn_w / 2, 770, S / 2 + btn_w / 2, 770 + btn_h)
-        cyc = ((tl - 0.95) % 1.3) / 1.3
-        glass(gl, rect, radius=72, frost=0.08, tint=(124, 58, 237), shine=cyc)
-        stage = gl.crop([int(v) for v in rect])
-        st = Image.new("RGBA", stage.size, (0, 0, 0, 0))
-        st.paste(stage, (0, 0))
-        bt = text_img("SHOP NOW  →", 68, grad_key="cyan", ls=0.04, shadow=False)
-        st.alpha_composite(bt, (int(stage.width / 2 - bt.width / 2), int(stage.height / 2 - bt.height / 2)))
-        pop(cv, st, (S / 2, 770 + btn_h / 2), scale=pulse)
-        confetti(cv, 1.0, tl, (S / 2, 842))
+        p = ease_back((tl - 0.95) / 0.34)
+        pulse = 1 + 0.02 * math.sin(tl * 8)
+        bt = text_img("SHOP NOW", 64, color=WHITE, ls=0.06, shadow=False)
+        ar = icon("arrow", 52, color=WHITE)
+        bw, bh = bt.size
+        bim = Image.new("RGBA", (bw + 190, bh + 40), (0, 0, 0, 0))
+        ImageDraw.Draw(bim).rounded_rectangle([0, 0, bim.width - 1, bim.height - 1], (bh + 40) / 2, fill=ORANGE + (255,))
+        bim.alpha_composite(bt, (50, 20))
+        bim.alpha_composite(ar, (50 + bw + 18, int(bh / 2 - 26 + 20)))
+        pop(cv, bim, (S / 2, 830), scale=(0.6 + 0.4 * p) * pulse)
+        confetti(cv, 1.0, tl, (S / 2, 830))
 
 SCENES = [scene1, scene2, scene3, scene4, scene5, scene6]
 
@@ -439,29 +382,29 @@ def frame_at(t):
             idx = i
             break
     tl = t - bounds[idx]
-    cv = bg_frame(t * 1.4 + idx * 7.3).convert("RGB")
+    dark = idx in (0, 2, 4, 5)
+    cv = flat_bg(INK if dark else GRAY_BG, t,
+                 deco_dark(t) if dark else deco_light(t))
     SCENES[idx](cv, tl)
-    particles(cv, t + idx * 3.1, seed=100 + idx)
-    cv.paste(vignette(), (0, 0), vignette())
-    if tl < 0.2:
-        speed_lines(cv, tl / 0.2)
+    cv = cv.convert("RGB")
     shake = 0.0
-    for hit, amp in [(0.0, 9.0), (0.75, 7.0), (2.5, 7.0), (1.15, 6.0), (2.35, 6.0), (3.45, 6.0)]:
+    for hit, amp in [(0.0, 8.0), (0.75, 6.0), (2.5, 6.0), (1.15, 5.0), (2.35, 5.0), (3.45, 5.0)]:
         dt = tl - hit
         if 0 <= dt < 0.35:
             shake += amp * math.exp(-dt * 14)
-    z = 1.05 + 0.05 * (1 - ease_expo(tl / 0.2)) + 0.018 * math.sin(t * 0.9 + idx)
+    z = 1.045 + 0.045 * (1 - ease_expo(tl / 0.2)) + 0.012 * math.sin(t * 0.9 + idx)
     w = S / z
     dx = (math.sin(t * 91.7) + math.sin(t * 47.3) * 0.6) * shake
     dy = (math.cos(t * 83.1) + math.sin(t * 53.7) * 0.6) * shake * 0.7
-    cx = S / 2 + dx + 6 * math.sin(t * 0.5 + idx * 2)
+    cx = S / 2 + dx + 5 * math.sin(t * 0.5 + idx * 2)
     cy = S / 2 + dy
     x0, y0 = cx - w / 2, cy - w / 2
     box = (clamp(x0, 0, S - w), clamp(y0, 0, S - w))
     cv = cv.crop((int(box[0]), int(box[1]), int(box[0] + w), int(box[1] + w))).resize((S, S), Image.BILINEAR)
     if tl < 1.6 / FPS:
-        a = (1 - tl / (1.6 / FPS)) * 0.65
-        cv = Image.blend(cv, Image.new("RGB", (S, S), (255, 255, 255)), a)
+        a = (1 - tl / (1.6 / FPS)) * 0.5
+        flash_col = (255, 255, 255) if dark else (255, 255, 255)
+        cv = Image.blend(cv, Image.new("RGB", (S, S), flash_col), a)
     return cv
 
 if __name__ == "__main__":
