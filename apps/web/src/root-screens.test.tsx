@@ -111,18 +111,7 @@ describe("the root screens", () => {
     expect(screen.getByText("Rien ne se trouve à cette adresse.")).toBeTruthy();
   });
 
-  test("the plain starter page renders the source's eyebrow and hint, its paths left to right", async () => {
-    renderRoot(home(), french(), { locale: "fr" });
-
-    const file = await screen.findByText("apps/web/src/routes/index.tsx");
-
-    expect(screen.getByText("Pour commencer")).toBeTruthy();
-    expect(file.tagName).toBe("CODE");
-    expect(file.getAttribute("dir")).toBe("ltr");
-    expect(file.parentElement?.textContent).toBe(
-      "Modifiez apps/web/src/routes/index.tsx ou ajoutez une route dans apps/web/src/routes/."
-    );
-  });
+  test
 
   test("with no locale on the root route, they ask for English and never resolve one", async () => {
     const source = french();
@@ -135,22 +124,51 @@ describe("the root screens", () => {
     expect(resolveLocale).not.toHaveBeenCalled();
   });
 
-  test("a source's own screens replace the plain ones, given the words and the paths", async () => {
+  test("a source's own not-found screen replaces the plain one, given the words and the paths", async () => {
     const source = french({
       NotFound: ({ texts }) => <h1>{`404 · ${texts.notFound}`}</h1>,
-      Starter: ({ texts, appName, paths }) => (
-        <h1>{`${texts.starterEyebrow} · ${appName} · ${paths.file}`}</h1>
-      ),
     });
 
     renderRoot(NotFound, source, { locale: "fr" });
-    await screen.findByRole("heading", { name: "404 · Page introuvable" });
 
-    cleanup();
-    renderRoot(home(), source, { locale: "fr" });
-    // The app's name is the build's (`APP_NAME`, which an app's `.env` may set).
-    await screen.findByRole("heading", {
-      name: /^Pour commencer · .+ · apps\/web\/src\/routes\/index\.tsx$/u,
-    });
+    await screen.findByRole("heading", { name: "404 · Page introuvable" });
+  });
+});
+
+describe("the chat page", () => {
+  test("it lists the specialists the team roster reports", async () => {
+    const fetchSpy = spyOn(globalThis, "fetch").mockImplementation(
+      async () =>
+        new Response(
+          JSON.stringify({
+            team: "multi-agent-team",
+            specialists: [{ name: "engineer", job: "Builds the requested code." }],
+          }),
+          { status: 200 }
+        )
+    );
+
+    try {
+      renderRoot(home(), french(), { locale: "fr" });
+
+      await screen.findByRole("heading", { name: "Multi-Agent Team" });
+
+      expect(fetchSpy).toHaveBeenCalledWith("/api/team");
+      expect(screen.getByText("engineer")).toBeTruthy();
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
+
+  test("it still renders the chat form when the roster cannot be fetched", async () => {
+    const fetchSpy = spyOn(globalThis, "fetch").mockRejectedValue(new Error("offline"));
+
+    try {
+      renderRoot(home(), french(), { locale: "fr" });
+
+      expect(await screen.findByRole("button", { name: "Send" })).toBeTruthy();
+    } finally {
+      fetchSpy.mockRestore();
+    }
   });
 });

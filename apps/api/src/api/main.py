@@ -19,6 +19,7 @@ from utils.logging import configure_logging
 from utils.mistral import mistral_app_token, mistral_credential_configured
 from utils.telemetry import configure_telemetry, shutdown_telemetry
 
+from api import team_service
 from api.routers.api.internal.health import PROBE_PATHS
 
 SEMCONV_OPT_IN = "OTEL_SEMCONV_STABILITY_OPT_IN"
@@ -79,19 +80,23 @@ def create_app(*, hooks: FastAPIHooks | None = None) -> FastAPI:
     async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
         try:
             await manager.startup(app)
+            await team_service.open_runtime()
             yield
         finally:
             # Hooks first, so their shutdown logs still export; telemetry last, even if one raises.
             try:
-                await manager.shutdown(app)
+                await team_service.close_runtime()
             finally:
                 try:
-                    shutdown_metrics()
+                    await manager.shutdown(app)
                 finally:
                     try:
-                        shutdown_tracing()
+                        shutdown_metrics()
                     finally:
-                        shutdown_telemetry()
+                        try:
+                            shutdown_tracing()
+                        finally:
+                            shutdown_telemetry()
 
     # FastAPI 0.142+ logs every unhandled exception, stack trace included, to the global OTel logger
     # provider. That provider exports to TELEMETRY_ENDPOINT, which takes evaluation results only, so
