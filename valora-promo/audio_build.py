@@ -6,9 +6,9 @@ SR = 48000
 t_data = json.load(open("audio/timings.json"))
 tim = t_data["timings"]
 
-LEAD = 0.40
-GAP = 0.35
-HOLD = 1.40
+LEAD = 0.25
+GAP = 0.15
+HOLD = 1.10
 names = ["s1", "s2", "s3", "s4", "s5", "s6"]
 
 starts = []
@@ -77,19 +77,44 @@ def bass(freq, dur, vol=1.0):
     env = np.minimum(t / 0.004, 1.0) * np.exp(-t * 3.2)
     return vol * x * env * 0.25
 
+def riser(dur=0.9, vol=1.0):
+    n = int(dur * SR)
+    rng = np.random.default_rng(21)
+    x = rng.standard_normal(n)
+    out = np.zeros(n)
+    acc = 0.0
+    for i in range(n):
+        frac = i / n
+        cut = 0.35 - 0.33 * frac
+        a = 1.0 - np.exp(-2 * np.pi * cut)
+        acc = a * x[i] + (1 - a) * acc
+        out[i] = acc
+    env = np.linspace(0.05, 1.0, n) ** 2.0
+    t = np.arange(n) / SR
+    tone = np.sin(2 * np.pi * (300 + 900 * (t / dur) ** 2) * t) * env * 0.25
+    return vol * (out * env * 2.0 + tone)
+
+def crash(dur=1.1, vol=1.0):
+    n = int(dur * SR)
+    rng = np.random.default_rng(13)
+    x = np.diff(rng.standard_normal(n), prepend=0)
+    return vol * x * env_exp(n, 5.5) * 1.4
+
 music = np.zeros(N)
 roots = [55.0, 55.0, 43.65, 49.0]  # A1 A1 F1 G1
 nbeats = int(TOTAL / beat) + 2
 for b in range(nbeats):
     at = b * beat + 0.02
-    place(music, kick(0.9), at)
+    place(music, kick(0.95), at)
     if b % 2 == 1:
-        place(music, clap(0.8), at)
-    place(music, hat(0.9), at + beat / 2)
+        place(music, clap(0.85), at)
+    place(music, hat(1.0), at + beat / 2)
+    place(music, hat(0.5), at + beat / 4)
+    place(music, hat(0.5), at + 3 * beat / 4)
     root = roots[(b // 4) % 4]
     for e in range(2):
         oct_up = 2.0 if (b % 8) >= 4 and e == 1 else 1.0
-        place(music, bass(root * 2 * oct_up, beat / 2 * 0.95, 0.9), at + e * beat / 2)
+        place(music, bass(root * 2 * oct_up, beat / 2 * 0.95, 1.0), at + e * beat / 2)
 
 # ---------- sfx ----------
 def whoosh(dur=0.55, vol=1.0):
@@ -120,13 +145,19 @@ def impact(vol=1.0):
 
 sfx = np.zeros(N)
 for st in [b[0] for b in scene_bounds]:
-    place(sfx, whoosh(0.55, 0.8), max(0, st - 0.42))
-    place(sfx, impact(0.9), st)
+    place(sfx, riser(0.9, 0.55), max(0, st - 0.95))
+    place(sfx, whoosh(0.45, 0.9), max(0, st - 0.32))
+    place(sfx, impact(1.1), st)
+    place(sfx, crash(1.1, 0.5), st)
+place(sfx, impact(1.2), TOTAL - 0.9)
 
 # ---------- mix ----------
-mix = voice + music * 0.42 + sfx * 0.55
+voice *= 1.12
+mix = voice + music * 0.55 + sfx * 0.65
+mix = np.tanh(mix * 1.6) * 0.82
+mix += voice * 0.10
 peak = np.max(np.abs(mix))
-mix = mix / peak * 0.93
+mix = mix / peak * 0.94
 stereo = np.stack([mix, mix], axis=1)
 pcm = (np.clip(stereo, -1, 1) * 32767).astype(np.int16)
 
