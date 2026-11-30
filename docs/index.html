@@ -11,7 +11,7 @@
   #setup { max-width:420px; margin:12vh auto; background:#fff; border:1px solid var(--line); border-radius:16px; padding:28px; text-align:center; }
   #setup h1 { font-size:20px; margin:0 0 8px; }
   #setup p { color:var(--muted); font-size:13px; line-height:1.5; }
-  #setup input { width:100%; margin:14px 0 10px; padding:10px 12px; border:1px solid #cbd5e1; border-radius:8px; font-size:14px; }
+  #setup input, #setup select { width:100%; margin:8px 0; padding:10px 12px; border:1px solid #cbd5e1; border-radius:8px; font-size:14px; background:#fff; }
   #setup button { width:100%; padding:10px; border:0; border-radius:8px; background:var(--blue); color:#fff; font-size:14px; font-weight:600; cursor:pointer; }
   #setup a { color:var(--blue); }
   #app { display:none; height:100vh; max-width:820px; margin:0 auto; display:flex; flex-direction:column; padding:16px; }
@@ -41,8 +41,15 @@
 <div id="setup">
   <h1>🤖 Multi-Agent Team</h1>
   <p>One task in, a whole team out: a planner, an engineer, a researcher, and eight more specialists — orchestrated right in your browser.</p>
-  <p>Paste your <a href="https://console.mistral.ai/api-keys" target="_blank" rel="noopener">Mistral API key</a> to begin. It is saved only in this browser and is never sent anywhere except to Mistral.</p>
-  <input id="key" type="password" placeholder="Paste your API key (mstrl_…)" />
+  <p>Pick a provider, paste its API key, and go. The key is saved only in this browser and is sent nowhere except to that provider.</p>
+<p style="margin-top:6px">Need a free key? <a id="keylink" href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">Get a Gemini key (free)</a>.</p>
+  <select id="provider">
+    <option value="gemini">Google Gemini (free key, no card)</option>
+    <option value="cerebras">Cerebras (free key, no card)</option>
+    <option value="mistral">Mistral (needs a paid API budget)</option>
+  </select>
+  <input id="key" type="password" placeholder="Paste your API key" />
+  <input id="model" type="text" title="Model name (editable)" />
   <button id="save">Start the team</button>
 </div>
 
@@ -73,8 +80,13 @@ const SPECS = [
   ["summarizer","📌","Condenses long material into the essentials."],
   ["project-manager","🗂️","Summarizes what the team delivered and next steps."],
 ];
-const MODEL = "mistral-large-latest";
-const API = "https://api.mistral.ai/v1/chat/completions";
+const PROVIDERS = {
+  gemini:   { label: "Google Gemini", base: "https://generativelanguage.googleapis.com/v1beta/openai", model: "gemini-2.5-flash", keyUrl: "https://aistudio.google.com/apikey" },
+  cerebras: { label: "Cerebras",      base: "https://api.cerebras.ai/v1",              model: "llama-3.3-70b",        keyUrl: "https://cloud.cerebras.ai" },
+  mistral:  { label: "Mistral",       base: "https://api.mistral.ai/v1",               model: "mistral-small-latest", keyUrl: "https://console.mistral.ai/api-keys" },
+};
+let API = PROVIDERS.gemini.base + "/chat/completions";
+let MODEL = PROVIDERS.gemini.model;
 const ROLE = {
   planner:"You are the Planner. Turn the goal you are given into a short ordered plan. Then choose which of these specialists the task needs: engineer, code-reviewer, researcher, writer, data-analyst, qa-tester, translator, summarizer. Answer ONLY with JSON: {\"steps\":[\"...\"],\"specialists\":[\"...\",\"...\"]}. Choose at most 4 specialists; choose none for trivial requests.",
   engineer:"You are the Engineer. Write production-quality code for the task: complete, runnable files with imports and error handling, no placeholders. State assumptions briefly, then give short run instructions.",
@@ -90,24 +102,42 @@ const ROLE = {
 const $ = (id) => document.getElementById(id);
 const log = $("log");
 
-let key = localStorage.getItem("mistral_key") || "";
+let key = localStorage.getItem("team_key") || "";
 let history = [];
+
+function providerOf() { return PROVIDERS[$("provider").value]; }
+function syncModelField() { $("model").value = providerOf().model; }
+$("provider").addEventListener("change", syncModelField);
+function syncKeyLink() { $("keylink").href = providerOf().keyUrl;
+  $("keylink").textContent = "Get a " + providerOf().label + " key"; }
+$("provider").addEventListener("change", syncKeyLink);
+syncKeyLink();
+syncModelField();
 
 function showApp() {
   $("setup").style.display = "none";
   $("app").style.display = "flex";
   $("chips").innerHTML = SPECS.map(([n,e]) => `<span class="chip">${e} ${n}</span>`).join("");
 }
-if (key) showApp();
-
-$("save").onclick = () => {
-  key = $("key").value.trim();
-  if (!key) return;
-  localStorage.setItem("mistral_key", key);
+if (key) {
+  const saved = JSON.parse(localStorage.getItem("team_provider") || "null");
+  if (saved) { API = saved.api; MODEL = saved.model; }
   showApp();
-};
-$("key").addEventListener("keydown", (e) => { if (e.key === "Enter") $("save").click(); });
-$("forget").onclick = () => { localStorage.removeItem("mistral_key"); location.reload(); };
+}
+
+function start() {
+  const p = providerOf();
+  key = $("key").value.trim();
+  MODEL = $("model").value.trim() || p.model;
+  if (!key) return;
+  API = p.base + "/chat/completions";
+  localStorage.setItem("team_key", key);
+  localStorage.setItem("team_provider", JSON.stringify({ api: API, model: MODEL }));
+  showApp();
+}
+$("save").onclick = start;
+$("key").addEventListener("keydown", (e) => { if (e.key === "Enter") start(); });
+$("forget").onclick = () => { localStorage.removeItem("team_key"); localStorage.removeItem("team_provider"); location.reload(); };
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
