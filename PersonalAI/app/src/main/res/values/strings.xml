@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Personal AI</string>
+    <string name="voice_session_channel">Voice sessions</string>
+    <string name="voice_session_title">Personal AI voice session</string>
+    <string name="scheduled_call_channel">Scheduled calls</string>
+    <string name="task_channel">Tasks and reminders</string>
+    <string name="accessibility_description">Allows Personal AI to read the screen and perform taps, scrolls and text entry that you request. Off by default; enable only if you want on-screen automation.</string>
+</resources>
