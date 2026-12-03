@@ -1,0 +1,3 @@
+-keep class com.personalai.app.core.ai.** { *; }
+-dontwarn okhttp3.internal.platform.**
+-dontwarn com.gemalto.jp2.**
